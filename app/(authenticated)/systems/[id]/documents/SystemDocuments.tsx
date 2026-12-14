@@ -52,6 +52,7 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
   const confirm = useConfirm()
   const formId = useId()
   const dialogOpener = useRef<HTMLButtonElement | null>(null)
+  const dialogTitle = useRef<HTMLHeadingElement>(null)
   const [documents, setDocuments] = useState<Document[]>([])
   const [documentKinds, setDocumentKinds] = useState<DocumentKind[]>([])
   const [loading, setLoading] = useState(true)
@@ -337,6 +338,12 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
       >
         <DialogContent
           className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[500px]"
+          onOpenAutoFocus={(event) => {
+            if (editedDocument && dialogTitle.current) {
+              event.preventDefault()
+              dialogTitle.current.focus({ preventScroll: true })
+            }
+          }}
           onCloseAutoFocus={(event) => {
             if (dialogOpener.current?.isConnected) {
               event.preventDefault()
@@ -345,7 +352,9 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
           }}
         >
           <DialogHeader>
-            <DialogTitle>{editedDocument ? 'Редактировать свойства документа' : 'Добавить документ'}</DialogTitle>
+            <DialogTitle ref={dialogTitle} tabIndex={-1} className="focus:outline-none">
+              {editedDocument ? 'Редактировать свойства документа' : 'Добавить документ'}
+            </DialogTitle>
             <DialogDescription className="sr-only">
               {editedDocument ? 'Измените реквизиты документа.' : 'Выберите файл и заполните реквизиты документа.'}
             </DialogDescription>
