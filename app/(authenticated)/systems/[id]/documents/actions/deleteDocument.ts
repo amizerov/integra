@@ -3,8 +3,6 @@
 import { prisma } from '@/lib/db'
 import { auth } from '@/lib/auth'
 import { revalidatePath } from 'next/cache'
-import { unlink } from 'fs/promises'
-import path from 'path'
 import { logDocumentChange } from '@/lib/changeLogHelpers'
 
 export async function deleteDocument(
@@ -63,25 +61,6 @@ export async function deleteDocument(
       await prisma.documentFullText.delete({
         where: { documentId: doc.textDocumentId }
       }).catch(() => {})
-    }
-
-    // Try to delete files from public folder
-    const publicDir = path.join(process.cwd(), 'public', 'docs', `system${systemId}`)
-    
-    if (scanDoc?.fileName) {
-      try {
-        await unlink(path.join(publicDir, scanDoc.fileName))
-      } catch {
-        // File might not exist, ignore
-      }
-    }
-
-    if (textDoc?.fileName) {
-      try {
-        await unlink(path.join(publicDir, textDoc.fileName))
-      } catch {
-        // File might not exist, ignore
-      }
     }
 
     // Логируем удаление документа

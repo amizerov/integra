@@ -60,6 +60,19 @@ export async function deleteVersion(versionId: number) {
       })
 
       // 5. Удаляем схемы данных
+      const schemas = await tx.schema.findMany({
+        where: { versionId },
+        select: { dataSchemaDocumentId: true }
+      })
+      const userGuides = await tx.userGuide.findMany({
+        where: { versionId },
+        select: { fulltextDocumentId: true }
+      })
+      const documentIds = [
+        ...schemas.map(schema => schema.dataSchemaDocumentId),
+        ...userGuides.map(guide => guide.fulltextDocumentId),
+      ].filter((documentId): documentId is number => Boolean(documentId))
+
       await tx.schema.deleteMany({
         where: { versionId }
       })
@@ -68,6 +81,16 @@ export async function deleteVersion(versionId: number) {
       await tx.userGuide.deleteMany({
         where: { versionId }
       })
+
+      if (documentIds.length > 0) {
+        await tx.documentFullText.deleteMany({
+          where: {
+            documentId: {
+              in: documentIds
+            }
+          }
+        })
+      }
 
       // 7. Наконец удаляем саму версию
       await tx.systemVersion.delete({

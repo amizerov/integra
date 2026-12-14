@@ -86,7 +86,7 @@ model SystemVersion {
   modifier               AllowedUser?      @relation("VersionModifier", fields: [lastChangeUser], references: [userId], onDelete: NoAction, onUpdate: NoAction)
   operatingSystem        OperatingSystem?  @relation(fields: [opersysId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   dbms                   Dbms?             @relation(fields: [dbmsId], references: [dbmsId], onDelete: NoAction, onUpdate: NoAction)
-  userGuides             UserGuide?
+  userGuides             UserGuide[]
   dataStreamsSource      DataStream[]      @relation("SourceVersion")
   dataStreamsRecipient   DataStream[]      @relation("RecipientVersion")
   schemas                Schema[]
@@ -180,7 +180,8 @@ model DocumentFullText {
 }
 
 model UserGuide {
-  versionId                 Int               @id(map: "xpkintrg_2_1") @map("version_id")
+  versionId                 Int               @map("version_id")
+  userGuideVersion          Int               @map("user_guide_version")
   yearPublished             Int?              @map("year_published")
   authorsList               String?           @map("authors_list") @db.VarChar(1000)
   title                     String?           @db.VarChar(20)
@@ -194,6 +195,7 @@ model UserGuide {
   allowed_users             AllowedUser?      @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "r_33")
   version                   SystemVersion     @relation(fields: [versionId], references: [versionId], onDelete: NoAction, onUpdate: NoAction, map: "r_4")
 
+  @@id([versionId, userGuideVersion], map: "xpkintrg_2_1")
   @@map("intgr_2_1_user_guides")
 }
 

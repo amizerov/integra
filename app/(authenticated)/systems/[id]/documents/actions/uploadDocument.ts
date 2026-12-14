@@ -3,7 +3,6 @@
 import { prisma } from '@/lib/db'
 import { auth } from '@/lib/auth'
 import { revalidatePath } from 'next/cache'
-import { writeFile, mkdir } from 'fs/promises'
 import path from 'path'
 import { logDocumentChange } from '@/lib/changeLogHelpers'
 
@@ -87,12 +86,6 @@ export async function uploadDocument(
         lastChangeDate: new Date()
       }
     })
-
-    // Save file to public/docs/system[systemId]
-    const publicDir = path.join(process.cwd(), 'public', 'docs', `system${systemId}`)
-    await mkdir(publicDir, { recursive: true })
-    const filePath = path.join(publicDir, fileName)
-    await writeFile(filePath, buffer)
 
     // Получаем название системы для логирования
     const system = await prisma.informationSystem.findUnique({

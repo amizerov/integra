@@ -1,14 +1,14 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useId, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { FiPlus, FiDownload, FiTrash2, FiFile, FiFileText, FiImage, FiCalendar, FiUser } from 'react-icons/fi'
-import { getDocuments, uploadDocument, deleteDocument, downloadDocument, getDocumentKinds } from './actions'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { FiPlus, FiDownload, FiTrash2, FiFile, FiFileText, FiImage, FiCalendar, FiUser, FiEdit2 } from 'react-icons/fi'
+import { getDocuments, uploadDocument, updateDocument, deleteDocument, getDocumentKinds } from './actions'
 import toast from 'react-hot-toast'
 import { useConfirm } from '@/components/ui/confirm-dialog'
 
@@ -38,31 +38,31 @@ interface SystemDocumentsProps {
   systemId: number
 }
 
+const emptyDocumentForm = {
+  docKindId: '',
+  normativeDocumentNumber: '',
+  normativeDocumentDate: '',
+  approvedBy: '',
+  documentBasicPoints: '',
+  documentType: 'text' as 'scan' | 'text',
+}
+
 export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
   const router = useRouter()
   const confirm = useConfirm()
+  const formId = useId()
+  const dialogOpener = useRef<HTMLButtonElement | null>(null)
   const [documents, setDocuments] = useState<Document[]>([])
   const [documentKinds, setDocumentKinds] = useState<DocumentKind[]>([])
   const [loading, setLoading] = useState(true)
-  const [showUploadDialog, setShowUploadDialog] = useState(false)
-  const [isUploading, setIsUploading] = useState(false)
+  const [showDocumentDialog, setShowDocumentDialog] = useState(false)
+  const [editedDocument, setEditedDocument] = useState<Document | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [uploadForm, setUploadForm] = useState({
-    docKindId: '',
-    normativeDocumentNumber: '',
-    normativeDocumentDate: '',
-    approvedBy: '',
-    documentBasicPoints: '',
-    documentType: 'text' as 'scan' | 'text'
-  })
+  const [documentForm, setDocumentForm] = useState(emptyDocumentForm)
 
-  useEffect(() => {
-    loadDocuments()
-    loadDocumentKinds()
-  }, [systemId])
-
-  const loadDocuments = async () => {
-    setLoading(true)
+  const loadDocuments = useCallback(async (showLoading = false) => {
+    if (showLoading) setLoading(true)
     try {
       const result = await getDocuments(systemId)
       if (result.success && result.documents) {
@@ -74,7 +74,12 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [systemId])
+
+  useEffect(() => {
+    loadDocuments(true)
+    loadDocumentKinds()
+  }, [loadDocuments])
 
   const loadDocumentKinds = async () => {
     try {
@@ -87,38 +92,41 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
     }
   }
 
-  const handleUpload = async () => {
-    if (!selectedFile) {
+  const handleSave = async () => {
+    if (!editedDocument && !selectedFile) {
       toast.error('Выберите файл')
       return
     }
 
-    setIsUploading(true)
+    setIsSaving(true)
     try {
       const formData = new FormData()
-      formData.append('file', selectedFile)
-      formData.append('docKindId', uploadForm.docKindId)
-      formData.append('normativeDocumentNumber', uploadForm.normativeDocumentNumber)
-      formData.append('normativeDocumentDate', uploadForm.normativeDocumentDate)
-      formData.append('approvedBy', uploadForm.approvedBy)
-      formData.append('documentBasicPoints', uploadForm.documentBasicPoints)
-      formData.append('documentType', uploadForm.documentType)
+      if (!editedDocument && selectedFile) formData.append('file', selectedFile)
+      for (const [name, value] of Object.entries(documentForm)) {
+        formData.append(name, value)
+      }
 
-      const result = await uploadDocument(systemId, formData)
+      const result = editedDocument
+        ? await updateDocument(
+            systemId,
+            editedDocument.normativeDocumentId,
+            editedDocument.lastChangeDate ? new Date(editedDocument.lastChangeDate).toISOString() : null,
+            formData
+          )
+        : await uploadDocument(systemId, formData)
       if (result.success) {
-        toast.success('Документ загружен')
-        setShowUploadDialog(false)
-        resetUploadForm()
+        toast.success(editedDocument ? 'Свойства документа сохранены' : 'Документ загружен')
+        setShowDocumentDialog(false)
         loadDocuments()
         router.refresh()
       } else {
-        toast.error(result.error || 'Ошибка при загрузке')
+        toast.error(result.error || 'Ошибка при сохранении документа')
       }
     } catch (error) {
-      console.error('Error uploading:', error)
-      toast.error('Ошибка при загрузке документа')
+      console.error('Error saving document:', error)
+      toast.error(editedDocument ? 'Ошибка при сохранении документа' : 'Ошибка при загрузке документа')
     } finally {
-      setIsUploading(false)
+      setIsSaving(false)
     }
   }
 
@@ -147,46 +155,29 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
     }
   }
 
-  const handleDownload = async (documentId: number, fileName: string) => {
-    try {
-      const result = await downloadDocument(documentId)
-      if (result.success && result.data) {
-        // Convert base64 to blob
-        const byteCharacters = atob(result.data)
-        const byteNumbers = new Array(byteCharacters.length)
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i)
-        }
-        const byteArray = new Uint8Array(byteNumbers)
-        const blob = new Blob([byteArray])
-        
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = fileName
-        a.click()
-        URL.revokeObjectURL(url)
-        
-        toast.success('Документ скачан')
-      } else {
-        toast.error(result.error || 'Ошибка при скачивании')
-      }
-    } catch (error) {
-      console.error('Error downloading:', error)
-      toast.error('Ошибка при скачивании документа')
-    }
+  const handleDownload = (documentId: number) => {
+    const a = document.createElement('a')
+    a.href = `/api/documents/${documentId}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
   }
 
-  const resetUploadForm = () => {
+  const openDocumentDialog = (opener: HTMLButtonElement, doc: Document | null = null) => {
+    dialogOpener.current = opener
+    setEditedDocument(doc)
     setSelectedFile(null)
-    setUploadForm({
-      docKindId: '',
-      normativeDocumentNumber: '',
-      normativeDocumentDate: '',
-      approvedBy: '',
-      documentBasicPoints: '',
-      documentType: 'text'
-    })
+    setDocumentForm(doc ? {
+      docKindId: doc.docKindId?.toString() ?? '',
+      normativeDocumentNumber: doc.normativeDocumentNumber ?? '',
+      normativeDocumentDate: doc.normativeDocumentDate
+        ? new Date(doc.normativeDocumentDate).toISOString().slice(0, 10)
+        : '',
+      approvedBy: doc.approvedBy ?? '',
+      documentBasicPoints: doc.documentBasicPoints ?? '',
+      documentType: doc.scanDocument ? 'scan' : 'text',
+    } : emptyDocumentForm)
+    setShowDocumentDialog(true)
   }
 
   const formatDate = (date: Date | null) => {
@@ -231,7 +222,7 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Документы системы</CardTitle>
-            <Button size="sm" onClick={() => setShowUploadDialog(true)}>
+            <Button size="sm" onClick={(event) => openDocumentDialog(event.currentTarget)}>
               <FiPlus className="h-4 w-4 mr-2" />
               Добавить документ
             </Button>
@@ -246,7 +237,7 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
                 size="sm" 
                 variant="outline" 
                 className="mt-4"
-                onClick={() => setShowUploadDialog(true)}
+                onClick={(event) => openDocumentDialog(event.currentTarget)}
               >
                 <FiPlus className="h-4 w-4 mr-2" />
                 Добавить первый документ
@@ -301,13 +292,21 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
                   </div>
 
                   <div className="flex gap-2 ml-4">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={(event) => openDocumentDialog(event.currentTarget, doc)}
+                      title="Редактировать свойства документа"
+                      aria-label={`Редактировать свойства документа: ${doc.scanDocument?.fileName || doc.textDocument?.fileName || 'Без названия'}`}
+                    >
+                      <FiEdit2 className="h-4 w-4" />
+                    </Button>
                     {(doc.scanDocument || doc.textDocument) && (
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => handleDownload(
-                          doc.scanDocument?.documentId || doc.textDocument?.documentId || 0,
-                          doc.scanDocument?.fileName || doc.textDocument?.fileName || 'document'
+                          doc.scanDocument?.documentId || doc.textDocument?.documentId || 0
                         )}
                         title="Скачать"
                       >
@@ -330,111 +329,156 @@ export default function SystemDocuments({ systemId }: SystemDocumentsProps) {
         </CardContent>
       </Card>
 
-      {/* Upload Dialog */}
-      <Dialog open={showUploadDialog} onOpenChange={setShowUploadDialog}>
-        <DialogContent className="sm:max-w-[500px]">
+      <Dialog
+        open={showDocumentDialog}
+        onOpenChange={(open) => {
+          if (!open && !isSaving) setShowDocumentDialog(false)
+        }}
+      >
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[500px]"
+          onCloseAutoFocus={(event) => {
+            if (dialogOpener.current?.isConnected) {
+              event.preventDefault()
+              dialogOpener.current.focus()
+            }
+          }}
+        >
           <DialogHeader>
-            <DialogTitle>Добавить документ</DialogTitle>
+            <DialogTitle>{editedDocument ? 'Редактировать свойства документа' : 'Добавить документ'}</DialogTitle>
+            <DialogDescription className="sr-only">
+              {editedDocument ? 'Измените реквизиты документа.' : 'Выберите файл и заполните реквизиты документа.'}
+            </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label>Файл *</Label>
-              <Input
-                type="file"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.rtf,.jpg,.jpeg,.png,.gif"
-              />
-            </div>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!isSaving) void handleSave()
+            }}
+          >
+            <fieldset disabled={isSaving} className="space-y-4 py-4">
+              {editedDocument ? (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Файл</p>
+                  <p className="break-all text-sm text-muted-foreground">
+                    {[editedDocument.textDocument?.fileName, editedDocument.scanDocument?.fileName].filter(Boolean).join(', ') || 'Файл не прикреплён'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Label htmlFor={`${formId}-file`}>Файл *</Label>
+                  <Input
+                    id={`${formId}-file`}
+                    type="file"
+                    required
+                    onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.rtf,.jpg,.jpeg,.png,.gif"
+                  />
+                </div>
+              )}
 
-            <div className="space-y-2">
-              <Label>Тип документа</Label>
-              <select
-                value={uploadForm.docKindId}
-                onChange={(e) => setUploadForm({ ...uploadForm, docKindId: e.target.value })}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              >
-                <option value="">Не указан</option>
-                {documentKinds.map(kind => (
-                  <option key={kind.id} value={kind.id}>{kind.name}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Номер документа</Label>
+                <Label htmlFor={`${formId}-kind`}>Тип документа</Label>
+                <select
+                  id={`${formId}-kind`}
+                  value={documentForm.docKindId}
+                  onChange={(e) => setDocumentForm({ ...documentForm, docKindId: e.target.value })}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                >
+                  <option value="">Не указан</option>
+                  {editedDocument?.docKindId != null && !documentKinds.some(kind => kind.id === editedDocument.docKindId) && (
+                    <option value={editedDocument.docKindId}>{editedDocument.docKindName || editedDocument.docKindId}</option>
+                  )}
+                  {documentKinds.map(kind => (
+                    <option key={kind.id} value={kind.id}>{kind.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor={`${formId}-number`}>Номер документа</Label>
+                  <Input
+                    id={`${formId}-number`}
+                    value={documentForm.normativeDocumentNumber}
+                    onChange={(e) => setDocumentForm({ ...documentForm, normativeDocumentNumber: e.target.value })}
+                    maxLength={100}
+                    placeholder="№ документа"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor={`${formId}-date`}>Дата документа</Label>
+                  <Input
+                    id={`${formId}-date`}
+                    type="date"
+                    value={documentForm.normativeDocumentDate}
+                    onChange={(e) => setDocumentForm({ ...documentForm, normativeDocumentDate: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={`${formId}-approved`}>Утверждён</Label>
                 <Input
-                  value={uploadForm.normativeDocumentNumber}
-                  onChange={(e) => setUploadForm({ ...uploadForm, normativeDocumentNumber: e.target.value })}
-                  placeholder="№ документа"
+                  id={`${formId}-approved`}
+                  value={documentForm.approvedBy}
+                  onChange={(e) => setDocumentForm({ ...documentForm, approvedBy: e.target.value })}
+                  maxLength={200}
+                  placeholder="Кем утверждён документ"
                 />
               </div>
+
               <div className="space-y-2">
-                <Label>Дата документа</Label>
-                <Input
-                  type="date"
-                  value={uploadForm.normativeDocumentDate}
-                  onChange={(e) => setUploadForm({ ...uploadForm, normativeDocumentDate: e.target.value })}
+                <Label htmlFor={`${formId}-summary`}>Основные положения</Label>
+                <textarea
+                  id={`${formId}-summary`}
+                  value={documentForm.documentBasicPoints}
+                  onChange={(e) => setDocumentForm({ ...documentForm, documentBasicPoints: e.target.value })}
+                  maxLength={255}
+                  placeholder="Краткое описание содержания"
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none"
+                  rows={3}
                 />
               </div>
-            </div>
 
-            <div className="space-y-2">
-              <Label>Утверждён</Label>
-              <Input
-                value={uploadForm.approvedBy}
-                onChange={(e) => setUploadForm({ ...uploadForm, approvedBy: e.target.value })}
-                placeholder="Кем утверждён документ"
-              />
-            </div>
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Тип файла</legend>
+                {editedDocument && Boolean(editedDocument.scanDocument) === Boolean(editedDocument.textDocument) ? (
+                  <p className="text-sm text-muted-foreground">
+                    {editedDocument.scanDocument ? 'Текстовый документ и скан-копия' : 'Файл не прикреплён'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-4">
+                    {([
+                      ['text', 'Текстовый документ'],
+                      ['scan', 'Скан-копия'],
+                    ] as const).map(([type, label]) => (
+                      <label key={type} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="radio"
+                          name="documentType"
+                          value={type}
+                          checked={documentForm.documentType === type}
+                          onChange={() => setDocumentForm({ ...documentForm, documentType: type })}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </fieldset>
+            </fieldset>
 
-            <div className="space-y-2">
-              <Label>Основные положения</Label>
-              <textarea
-                value={uploadForm.documentBasicPoints}
-                onChange={(e) => setUploadForm({ ...uploadForm, documentBasicPoints: e.target.value })}
-                placeholder="Краткое описание содержания"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none"
-                rows={3}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Тип файла</Label>
-              <div className="flex gap-4">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="documentType"
-                    value="text"
-                    checked={uploadForm.documentType === 'text'}
-                    onChange={(e) => setUploadForm({ ...uploadForm, documentType: e.target.value as 'text' })}
-                  />
-                  <span className="text-sm">Текстовый документ</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="documentType"
-                    value="scan"
-                    checked={uploadForm.documentType === 'scan'}
-                    onChange={(e) => setUploadForm({ ...uploadForm, documentType: e.target.value as 'scan' })}
-                  />
-                  <span className="text-sm">Скан-копия</span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setShowUploadDialog(false); resetUploadForm() }}>
-              Отмена
-            </Button>
-            <Button onClick={handleUpload} disabled={isUploading || !selectedFile}>
-              {isUploading ? 'Загрузка...' : 'Загрузить'}
-            </Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={isSaving} onClick={() => setShowDocumentDialog(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={isSaving || (!editedDocument && !selectedFile)}>
+                {isSaving ? 'Сохранение…' : editedDocument ? 'Сохранить' : 'Загрузить'}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </>

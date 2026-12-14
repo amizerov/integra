@@ -2,9 +2,6 @@
 
 import { prisma } from '@/lib/db'
 import { auth } from '@/lib/auth'
-import { writeFile, mkdir } from 'fs/promises'
-import { join } from 'path'
-import { existsSync } from 'fs'
 import { logDocumentChange } from '@/lib/changeLogHelpers'
 
 export async function uploadUserGuide(
@@ -28,110 +25,59 @@ export async function uploadUserGuide(
     const publisher = formData.get('publisher') as string
     const systemId = formData.get('systemId') as string
 
-    // Читаем содержимое файла
     const bytes = await file.arrayBuffer()
     const buffer = Buffer.from(bytes)
-
-    // Получаем расширение файла
     const fileExtension = file.name.split('.').pop() || ''
 
-    // Проверяем, есть ли уже руководство с документом (для обновления)
-    const existingGuide = await prisma.userGuide.findUnique({
-      where: { versionId },
-      select: { fulltextDocumentId: true }
+    const maxDoc = await prisma.documentFullText.findFirst({
+      orderBy: { documentId: 'desc' },
+      select: { documentId: true },
     })
+    const newDocId = (maxDoc?.documentId || 0) + 1
 
-    let documentId: number
-
-    if (existingGuide?.fulltextDocumentId) {
-      // Обновляем существующий документ
-      await prisma.documentFullText.update({
-        where: { documentId: existingGuide.fulltextDocumentId },
-        data: {
-          fileName: file.name,
-          fileExtension: fileExtension,
-          fileBody: buffer,
-          fileSize: file.size,
-          lastChangeUser: Number(session.user.id),
-          lastChangeDate: new Date(),
-        },
-      })
-      documentId = existingGuide.fulltextDocumentId
-    } else {
-      // Получаем максимальный documentId для создания нового
-      const maxDoc = await prisma.documentFullText.findFirst({
-        orderBy: { documentId: 'desc' },
-        select: { documentId: true }
-      })
-      const newDocId = (maxDoc?.documentId || 0) + 1
-
-      // Создаем запись в intgr4_document_full_text
-      const document = await prisma.documentFullText.create({
-        data: {
-          documentId: newDocId,
-          fileName: file.name,
-          fileExtension: fileExtension,
-          fileBody: buffer,
-          fileSize: file.size,
-          userId: Number(session.user.id),
-          creationDate: new Date(),
-          lastChangeUser: Number(session.user.id),
-          lastChangeDate: new Date(),
-        },
-      })
-      documentId = document.documentId
-    }
-
-    // Сохраняем файл в папку public/docs/system{systemId}/version{versionId}/manual/
-    if (systemId) {
-      const docsDir = join(process.cwd(), 'public', 'docs', `system${systemId}`, `version${versionId}`, 'manual')
-      
-      // Создаем папки если не существуют
-      if (!existsSync(docsDir)) {
-        await mkdir(docsDir, { recursive: true })
-      }
-      
-      // Сохраняем файл с оригинальным именем (перезаписываем если существует)
-      const filePath = join(docsDir, file.name)
-      await writeFile(filePath, buffer)
-    }
-
-    // Обрезаем title до 20 символов (ограничение БД)
-    const truncatedTitle = (title || file.name).substring(0, 20)
-
-    // Создаем или обновляем запись в intgr_2_1_user_guides
-    const userGuide = await prisma.userGuide.upsert({
-      where: { versionId },
-      create: {
-        versionId,
-        title: truncatedTitle,
-        yearPublished: yearPublished ? parseInt(yearPublished) : null,
-        authorsList: authorsList || null,
-        publisher: publisher || null,
-        fulltextDocumentId: documentId,
+    const document = await prisma.documentFullText.create({
+      data: {
+        documentId: newDocId,
+        fileName: file.name,
+        fileExtension,
+        fileBody: buffer,
+        fileSize: file.size,
         userId: Number(session.user.id),
         creationDate: new Date(),
         lastChangeUser: Number(session.user.id),
         lastChangeDate: new Date(),
       },
-      update: {
+    })
+
+    const maxGuide = await prisma.userGuide.findFirst({
+      where: { versionId },
+      orderBy: { userGuideVersion: 'desc' },
+      select: { userGuideVersion: true },
+    })
+    const userGuideVersion = (maxGuide?.userGuideVersion || 0) + 1
+    const truncatedTitle = (title || file.name).substring(0, 20)
+
+    const userGuide = await prisma.userGuide.create({
+      data: {
+        versionId,
+        userGuideVersion,
         title: truncatedTitle,
         yearPublished: yearPublished ? parseInt(yearPublished) : null,
         authorsList: authorsList || null,
         publisher: publisher || null,
-        fulltextDocumentId: documentId,
+        fulltextDocumentId: document.documentId,
+        userId: Number(session.user.id),
+        creationDate: new Date(),
         lastChangeUser: Number(session.user.id),
         lastChangeDate: new Date(),
       },
     })
 
-    // Логируем загрузку руководства
-    const action = existingGuide?.fulltextDocumentId ? 'updated' : 'created'
     await logDocumentChange(
-      documentId,
-      action,
-      `Руководство: ${truncatedTitle}`,
-      { versionId, systemId, title: truncatedTitle }
+      document.documentId,
+      'created',
+      `Руководство v${userGuideVersion}: ${truncatedTitle}`,
+      { versionId, userGuideVersion, systemId, title: truncatedTitle }
     )
 
     return { success: true, data: userGuide }

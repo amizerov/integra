@@ -1,5 +1,5 @@
 export { getDocuments } from './getDocuments'
 export { uploadDocument } from './uploadDocument'
+export { updateDocument } from './updateDocument'
 export { deleteDocument } from './deleteDocument'
-export { downloadDocument } from './downloadDocument'
 export { getDocumentKinds } from './getDocumentKinds'

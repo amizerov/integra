@@ -19,7 +19,20 @@ export async function getVersion(versionId: number) {
             fio: true,
           },
         },
-        userGuides: true,
+        userGuides: {
+          include: {
+            intgr4_document_full_text: {
+              select: {
+                fileName: true,
+                fileExtension: true,
+                fileSize: true,
+              },
+            },
+          },
+          orderBy: {
+            userGuideVersion: 'desc',
+          },
+        },
         schemas: true,
         dataStreamsSource: true,
         dataStreamsRecipient: true,

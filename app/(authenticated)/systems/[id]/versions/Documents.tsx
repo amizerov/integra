@@ -10,7 +10,6 @@ import { Label } from '@/components/ui/label'
 import { 
   uploadUserGuide, 
   deleteUserGuide, 
-  downloadUserGuide, 
   saveUserGuideToPublic, 
   uploadSchema,
   deleteSchema,
@@ -97,7 +96,7 @@ export default function Documents({ version, systemId }: DocumentsProps) {
     }
   }
 
-  const handleDelete = async () => {
+  const handleDelete = async (userGuideVersion: number) => {
     const confirmed = await confirm({
       title: 'Удаление руководства',
       message: 'Вы действительно хотите удалить руководство пользователя? Это действие нельзя отменить.',
@@ -111,7 +110,7 @@ export default function Documents({ version, systemId }: DocumentsProps) {
     }
 
     try {
-      const result = await deleteUserGuide(version.versionId, systemId)
+      const result = await deleteUserGuide(version.versionId, userGuideVersion, systemId)
       
       if (result.success) {
         toast.success('Документ успешно удален')
@@ -125,47 +124,19 @@ export default function Documents({ version, systemId }: DocumentsProps) {
     }
   }
 
-  const handleDownload = async () => {
-    try {
-      const result = await downloadUserGuide(version.versionId)
-      
-      if (result.success && result.data && result.data.fileBody) {
-        // Декодируем base64 в бинарные данные
-        const binaryString = atob(result.data.fileBody)
-        const bytes = new Uint8Array(binaryString.length)
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i)
-        }
-        
-        // Создаем Blob из данных
-        const blob = new Blob([bytes])
-        const url = window.URL.createObjectURL(blob)
-        
-        // Создаем ссылку для скачивания
-        const a = document.createElement('a')
-        a.href = url
-        a.download = result.data.fileName || 'document'
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        window.URL.revokeObjectURL(url)
-        
-        toast.success('Документ загружен')
-      } else {
-        toast.error(result.error || 'Ошибка при загрузке')
-      }
-    } catch (error) {
-      console.error('Download error:', error)
-      toast.error('Ошибка при загрузке документа')
-    }
+  const handleDownload = (userGuideVersion: number) => {
+    const a = document.createElement('a')
+    a.href = `/api/version-documents/user-guide/${version.versionId}/${userGuideVersion}?download=1`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
   }
 
-  const handleView = async () => {
+  const handleView = async (userGuideVersion: number) => {
     try {
-      const result = await saveUserGuideToPublic(version.versionId, systemId)
+      const result = await saveUserGuideToPublic(version.versionId, userGuideVersion, systemId)
       
       if (result.success && result.url) {
-        // Открываем файл из public/docs в новом окне
         window.open(result.url, '_blank')
       } else {
         toast.error(result.error || 'Ошибка при открытии')
@@ -289,7 +260,6 @@ export default function Documents({ version, systemId }: DocumentsProps) {
       const result = await saveSchemaToPublic(version.versionId, dataSchemaVersion, systemId)
       
       if (result.success && result.url) {
-        // Открываем файл из public/docs в новом окне
         window.open(result.url, '_blank')
       } else {
         toast.error(result.error || 'Ошибка при открытии')
@@ -319,58 +289,65 @@ export default function Documents({ version, systemId }: DocumentsProps) {
             </div>
           </CardHeader>
           <CardContent className="flex-1">
-            {version.userGuides ? (
-              <div className="p-3 border rounded-md">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-medium wrap-break-word">{version.userGuides.title || 'Руководство'}</p>
-                      {version.userGuides.intgr4_document_full_text?.fileExtension && (
-                        <span className="text-xs px-2 py-0.5 bg-muted rounded shrink-0">
-                          .{version.userGuides.intgr4_document_full_text.fileExtension}
-                        </span>
-                      )}
+            {version.userGuides && version.userGuides.length > 0 ? (
+              <div className="space-y-2">
+                {version.userGuides.map((guide: any) => (
+                  <div key={`${guide.versionId}-${guide.userGuideVersion}`} className="p-3 border rounded-md">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-medium wrap-break-word">{guide.title || 'Руководство'}</p>
+                          <span className="text-xs px-2 py-0.5 bg-muted rounded shrink-0">
+                            v{guide.userGuideVersion}
+                          </span>
+                          {guide.intgr4_document_full_text?.fileExtension && (
+                            <span className="text-xs px-2 py-0.5 bg-muted rounded shrink-0">
+                              .{guide.intgr4_document_full_text.fileExtension}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-muted-foreground mt-1">
+                          {guide.yearPublished && `Год: ${guide.yearPublished}`}
+                          {guide.publisher && ` • ${guide.publisher}`}
+                        </p>
+                        {guide.authorsList && (
+                          <p className="text-sm text-muted-foreground mt-1 wrap-break-word">
+                            Авторы: {guide.authorsList}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 hover:bg-muted"
+                          onClick={() => handleView(guide.userGuideVersion)}
+                          title="Открыть в новом окне"
+                        >
+                          <FiEye className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 hover:bg-muted"
+                          onClick={() => handleDownload(guide.userGuideVersion)}
+                          title="Скачать"
+                        >
+                          <FiDownload className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={() => handleDelete(guide.userGuideVersion)}
+                          title="Удалить"
+                        >
+                          <FiTrash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      {version.userGuides.yearPublished && `Год: ${version.userGuides.yearPublished}`}
-                      {version.userGuides.publisher && ` • ${version.userGuides.publisher}`}
-                    </p>
-                    {version.userGuides.authorsList && (
-                      <p className="text-sm text-muted-foreground mt-1 wrap-break-word">
-                        Авторы: {version.userGuides.authorsList}
-                      </p>
-                    )}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-8 p-0 hover:bg-muted"
-                      onClick={handleView}
-                      title="Открыть в новом окне"
-                    >
-                      <FiEye className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-8 p-0 hover:bg-muted"
-                      onClick={handleDownload}
-                      title="Скачать"
-                    >
-                      <FiDownload className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      onClick={handleDelete}
-                      title="Удалить"
-                    >
-                      <FiTrash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
+                ))}
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">Нет данных</p>

@@ -43,7 +43,10 @@ export async function getSystemById(systemId: number) {
                     fileSize: true,
                   }
                 }
-              }
+              },
+              orderBy: {
+                userGuideVersion: 'desc',
+              },
             },
             schemas: {
               include: {
